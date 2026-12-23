@@ -19,6 +19,7 @@ ENV PYTHONPATH=${APP_PATH}:${APP_PATH}/app
 RUN pip install poetry
 ENV POETRY_HOME /usr/local
 
+RUN poetry lock
 RUN poetry install --no-root --without cpu,api,jupyter
 
 RUN chmod +x /apps/${SERVICE_NAME}/main.sh

@@ -95,8 +95,13 @@ class Config:
         return exchage_rate_key
     
     def set_notion(self):
-        
+
         notion_key = os.getenv("NOTION_KEY")
         return notion_key
-        
-        
+
+    def set_openai(self):
+
+        import openai
+        openai_client = openai.OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+        openai_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        return openai_client, openai_model

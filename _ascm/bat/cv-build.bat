@@ -37,12 +37,12 @@ cd /d "%~dp0core-system"
 call cv-docker-compose-build.bat
 
 
-echo.
-echo [4] build desktop
+@REM  echo.
+@REM  echo [4] build desktop
 
-cd /d "%~dp0desktop"
-call cv-pc-gui-build.bat
-call cv-webbot-build.bat
+@REM  cd /d "%~dp0desktop"
+@REM  call cv-pc-gui-build.bat
+@REM  call cv-webbot-build.bat
 
 
 echo.

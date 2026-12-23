@@ -36,13 +36,13 @@ echo [3] Start core-system
 cd /d "%~dp0core-system"
 call cv-docker-compose-reload.bat
 
-echo.
-echo [4] Start desktop
+@REM  echo.
+@REM  echo [4] Start desktop
 
-cd /d "%~dp0desktop"
+@REM  cd /d "%~dp0desktop"
 
-start "cv-desktop-1" cmd /k cv-pc-gui-load.bat
-start "cv-desktop-2" cmd /k cv-webbot-load.bat
+@REM  start "cv-desktop-1" cmd /k cv-pc-gui-load.bat
+@REM  start "cv-desktop-2" cmd /k cv-webbot-load.bat
 
 
 echo.

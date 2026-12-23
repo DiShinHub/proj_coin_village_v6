@@ -1,6 +1,0 @@
-local:
-  redis:
-    host: db-redis-compose
-    #host: localhost
-    port: 6379
-    db: 1
