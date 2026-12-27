@@ -25,16 +25,15 @@ class ServiceHandler():
             if interval_options.get("interval_term"):
                 self.interval_term = interval_options.get("interval_term")
 
-        self.start_day = None
-        self.start_hour = None
-        self.start_min = None
-        if schedule_options:
-            if schedule_options.get("start_day"):
-                self.start_day = schedule_options.get("start_day")
-            if schedule_options.get("start_hour"):
-                self.start_hour = schedule_options.get("start_hour")
-            if schedule_options.get("start_min"):
-                self.start_min = schedule_options.get("start_min")
+        # schedule_options 형식 (DB jsonb)
+        #   단일 : {"start_hour": 8, "start_min": 30}
+        #   복수 : [{"start_hour": 8, "start_min": 30}, {"start_hour": 21, "start_min": 30}]
+        # 어느 형식이든 리스트(self.schedule_list)로 맞춰 schedule()에서 사용한다
+        self.schedule_list = []
+        if isinstance(schedule_options, list):
+            self.schedule_list = schedule_options
+        elif schedule_options:
+            self.schedule_list.append(schedule_options)
 
     def run(self):
         
@@ -56,16 +55,38 @@ class ServiceHandler():
 
     def schedule(self):
         scheduler = BlockingScheduler()
-        scheduler.add_job(
-            self.main, 
-            'cron', 
-            day=self.start_day, 
-            hour=self.start_hour, 
-            minute=self.start_min,
-            second=0,
-            max_instances=1,
-            coalesce=True
-        )
+
+        # 시간 1개당 cron job 1개를 등록한다. (KST : 컨테이너 TZ 기준)
+        job_count = 0
+        for schedule in self.schedule_list:
+            start_day = schedule.get("start_day")
+            start_hour = schedule.get("start_hour")
+            start_min = schedule.get("start_min")
+
+            # 값이 모두 없으면 매분 실행이 되므로 등록하지 않는다
+            if start_day is None and start_hour is None and start_min is None:
+                self.log.info(f"seq : {self.seq}, 시간 정보가 없는 스케줄은 건너뜁니다. : {schedule}")
+                continue
+
+            # 시(hour)만 지정하면 그 시간대에 매분 실행되므로 정각으로 맞춘다 (0은 유효한 값)
+            if start_hour is not None and start_min is None:
+                start_min = 0
+
+            scheduler.add_job(
+                self.main,
+                'cron',
+                day=start_day,
+                hour=start_hour,
+                minute=start_min,
+                second=0,
+                max_instances=1,
+                coalesce=True
+            )
+            job_count += 1
+
+        if job_count == 0:
+            self.log.info(f"seq : {self.seq}, 등록할 스케줄이 없습니다.")
+
         scheduler.start()
     
     def interval(self):

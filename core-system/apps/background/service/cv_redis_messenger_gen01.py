@@ -7,14 +7,13 @@ from background.modules.redis import r as redis_single
 import time
 import os
 
-class CvMessengerGen01(ServiceHandler):
+class CVRedisMessengerGen01(ServiceHandler):
     """
-    Service Code : CvRedisCleaner
-    Generation : 01 
-    
-    Desc : 
-    - 메세지 큐 확인
-    - 메세지가 존재하면 포멧팅 해서 슬랙 전송
+    Service Name : Redis 메시지 전송기
+    Generation : 01
+
+    Desc :
+    - 각 서비스가 Redis slack_msg_box에 쌓은 알림을 꺼내 하나의 메시지로 합쳐 Slack(#coinvillage)에 전송한다.
     """
     pref_slack_msg_box = "slack_msg_box"
 
@@ -25,7 +24,7 @@ class CvMessengerGen01(ServiceHandler):
             interval_options=None,
             schedule_options=None
         ):
-        super().__init__(interval_options, schedule_options)
+        super().__init__(seq, interval_options, schedule_options)
 
         self.log = Log(os.path.basename(__file__)).get_logger()
         self.seq = seq

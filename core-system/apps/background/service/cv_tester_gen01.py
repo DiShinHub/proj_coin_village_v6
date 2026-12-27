@@ -5,14 +5,16 @@ from background.modules.redis import Redis
 
 import os
 
-class CvRedisCleanerGen01(ServiceHandler):
+class CvTesterGen1(ServiceHandler):
     """
-    Service Code : CvRedisCleaner
-    Generation : 01 
-    
-    Desc : 
-    - 레디스 플러시
+    Service Name : 테스터
+    Generation : 01
+
+    Desc :
+    - 테스터
     """
+
+    slack_post_prefix = "tester"
 
     def __init__(
             self, 
@@ -28,13 +30,6 @@ class CvRedisCleanerGen01(ServiceHandler):
         self.service_options = service_options
         
         self.redis = Redis()
-
+    
     def main(self):
-
-        try:
-            self.log.info("레디스를 청소합니다.")
-            self.redis.flushall()
-            self.log.info("레디스를 청소하였습니다.")
-
-        except Exception as e:
-            self.log.info(f"class : {self.__class__.__name__}, error : {str(e)}")
+        pass
