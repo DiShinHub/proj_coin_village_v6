@@ -5,13 +5,14 @@ from background.decorations.cache_data import cache_data
 from background.decorations.reuse_data import reuse_data
 
 from background.modules.exchange__calculator import ExChangeCalculator
+from background.modules.exchange__derived import ExChangeDerived
 
 import pyupbit
 
 from datetime import datetime, timedelta
 import inspect
 
-class ExChangeUpbit(ExChangeCalculator):
+class ExChangeUpbit(ExChangeDerived, ExChangeCalculator):
 
     def __init__(self):
         super().__init__()

@@ -1,6 +1,4 @@
-from background.middlewares.service_handler import ServiceHandler
-from background.modules.log import Log
-from background.modules.slack import Slack
+from background.modules.log import system_module_log
 from background.modules.openai_client import OpenAiClient
 from background.functions.common_function import generate_now_date
 
@@ -27,99 +25,99 @@ COMMON_FORMAT = """[이슈 제목]
 - 리스크 및 모니터링 요소:"""
 
 
-class LlmReportHandler(ServiceHandler):
+class LlmRequestModule:
     """
-    description : LLM 키워드 리포트 공통 처리
+    description : LLM 키워드 리서치 요청 모듈
+
+    서비스의 비즈니스 로직에서 선언한 뒤, 필요한 만큼 request_report 를 호출한다.
+    Slack 전송 등 결과 사용은 호출한 서비스가 결정한다.
 
     데이터 흐름
-    research_keyword(category) -> 프롬프트 생성 -> LLM -> research_keyword_result 저장 -> Slack 전송
-
-    서비스에서 override 하는 값
-    - category      : research_keyword.category 값
-    - report_title  : Slack 보고서 제목
-    - role          : LLM 역할(system 프롬프트)
-    - focus         : 조사 범위
-    - view_points   : 분석 관점
-    - output_fields : 이슈별 추가 출력 항목
+    research_keyword(category) -> 프롬프트 생성 -> LLM -> 보고서 문자열 반환
     """
 
-    category = None
-    report_title = None
-    role = None
-    focus = None
-    view_points = None
-    output_fields = None
+    def __init__(self, seq=None, log=None):
 
-    # 응답이 중간에 잘리지 않도록 OpenAiClient 기본값(800)보다 크게 지정
-    max_tokens = 2000
-
-    def __init__(
-            self,
-            seq=None,
-            service_options=None,
-            interval_options=None,
-            schedule_options=None
-        ):
-        ServiceHandler.__init__(self, seq=seq, interval_options=interval_options, schedule_options=schedule_options)
-
-        # 로그는 서비스 파일 이름별로 남긴다
-        self.log = Log(self.__class__.__module__.split(".")[-1]).get_logger()
-        self.service_options = service_options or {}
+        self.seq = seq
+        self.log = log or system_module_log
 
         self.openai_client = OpenAiClient()
-        self.slack = Slack(channel=self.service_options.get("slack_channel", "#coinvillage"))
-
         self.research_keyword_dao = ResearchKeywordDao()
         self.research_keyword_result_dao = KeywordResearchResultDao()
 
-    def execute_report(self):
+    def request_report(
+            self,
+            category="",
+            report_title="",
+            role="",
+            focus="",
+            view_points="",
+            output_fields="",
+            keywords=None,
+            max_tokens=2000
+        ):
+        """
+        Parameters
+        ----------
+        category      : research_keyword.category 값
+        report_title  : 보고서 제목
+        role          : LLM 역할(system 프롬프트)
+        focus         : 조사 범위
+        view_points   : 분석 관점
+        output_fields : 이슈별 추가 출력 항목
+        keywords      : 직접 지정할 키워드 목록. 없으면 category 로 조회
+        max_tokens    : 키워드 1개당 최대 응답 길이
 
-        keywords = self.get_keywords()
+        Returns
+        -------
+        report : 보고서 문자열. 조사할 키워드가 없으면 None
+        """
+
         if not keywords:
-            self.log.info(f"class : {self.__class__.__name__}, category : {self.category}, 활성화된 관심 키워드가 없습니다.")
-            return
+            keywords = self.get_keywords(category)
+
+        if not keywords:
+            self.log.info(f"class : {self.__class__.__name__}, category : {category}, 활성화된 관심 키워드가 없습니다.")
+            return None
 
         # 키워드 1개당 LLM 1회 호출, 결과는 보고서 섹션으로 모은다
         report_sections = []
         for keyword in keywords:
-            report_section = self.research_keyword(keyword)
+            question = self.build_question(keyword, focus, view_points, output_fields)
+            report_section = self.ask_keyword(keyword, question, role, max_tokens)
             report_sections.append(report_section)
 
-        report = f":mag: *{self.report_title}* ({generate_now_date()})\n\n" + "\n\n".join(report_sections)
-        self.slack.post_msg(report)
+        return f":mag: *{report_title}* ({generate_now_date()})\n\n" + "\n\n".join(report_sections)
 
-    def get_keywords(self):
+    def get_keywords(self, category):
 
-        # service_options.keywords 가 있으면 우선, 없으면 research_keyword 에서 category 로 조회
-        keywords = self.service_options.get("keywords")
-        if keywords:
+        # category 가 비어 있으면 전체 키워드가 조회되므로 조회하지 않는다
+        keywords = []
+        if not category:
             return keywords
 
-        keywords = []
-        keyword_rows = self.research_keyword_dao.get_active_keywords(self.category)
+        keyword_rows = self.research_keyword_dao.get_active_keywords(category)
         for row in keyword_rows:
             keywords.append(row["keyword"])
 
         return keywords
 
-    def build_question(self, keyword):
+    def build_question(self, keyword, focus, view_points, output_fields):
 
         return (
             f"'{keyword}'에 대한 리서치를 수행해줘.\n"
             f"기준일: {generate_now_date()}\n\n"
-            f"**조사 범위**\n{self.focus}\n\n"
-            f"**분석 관점**\n{self.view_points}\n\n"
+            f"**조사 범위**\n{focus}\n\n"
+            f"**분석 관점**\n{view_points}\n\n"
             f"{COMMON_RULES}\n\n"
-            f"**출력 형식**\n{COMMON_FORMAT}\n{self.output_fields}"
+            f"**출력 형식**\n{COMMON_FORMAT}\n{output_fields}"
         )
 
-    def research_keyword(self, keyword):
-
-        question = self.build_question(keyword)
+    def ask_keyword(self, keyword, question, role, max_tokens):
 
         # 조회에 실패해도 중단하지 않고 실패 사유를 결과로 남긴다
         try:
-            answer = self.openai_client.ask(prompt=question, system=self.role, max_tokens=self.max_tokens)
+            answer = self.openai_client.ask(prompt=question, system=role, max_tokens=max_tokens)
 
         except Exception as e:
             answer = f"(조회 실패 : {str(e)})"
@@ -133,4 +131,4 @@ class LlmReportHandler(ServiceHandler):
         #     "reg_member_seq": 0,
         #     "mod_member_seq": 0,
         # })
-        # return f"*{keyword}*\n{answer}"
+        return f"*{keyword}*\n{answer}"

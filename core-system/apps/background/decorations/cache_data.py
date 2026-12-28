@@ -43,66 +43,41 @@ def cache_data(key_template="{class_name}|{class_attr}|{func_name}|{kwargs_repr}
             cache_key = cache_key.replace("'", "\"")
             
             # --- Redis HIT, MISS 처리
-            cache_data = None
             try:
-                cache_data = redis_client.get(cache_key)
-                # HIT
-                if cache_data is not None:
-                    payload = json.loads(cache_data)
+                cached = redis_client.get(cache_key)
+
+                # HIT : 읽기만 한다. 다시 저장하면 TTL이 계속 연장된다
+                if cached is not None:
+                    payload = json.loads(cached)
                     if payload["type"] == "df":
-                        cache_data = pd.read_json(payload["data"])
                         return pd.read_json(payload["data"])
 
-                    else:
-                        cache_data = json.loads(payload["data"])
-                        return cache_data
+                    return json.loads(payload["data"])
 
-                # MISS
-                cache_data = func(*args, **kwargs) 
-                return cache_data
-                
+                # MISS : 원본 실행 후 결과가 있을 때만 저장한다
+                result = func(*args, **kwargs)
+
+                payload = None
+                if isinstance(result, pd.DataFrame):
+                    if not result.empty:
+                        payload = {"type": "df", "data": result.to_json()}
+
+                elif result:
+                    value = result
+                    if isinstance(value, bytes):
+                        value = value.decode('utf-8')
+
+                    # data 는 JSON 문자열로 넣어야 HIT 때 같은 타입으로 복원된다
+                    payload = {"type": "json", "data": json.dumps(value)}
+
+                if payload:
+                    redis_client.psetex(cache_key, int(ttl*1000), json.dumps(payload).encode('utf-8'))
+
+                return result
+
             except Exception as e:
                 system_module_log.info(f"method : {str(func.__name__)}, error : {str(e)}")
                 raise e
-            
-            finally:
-                if isinstance(cache_data, pd.DataFrame): 
-                    if not cache_data.empty: 
-                        payload = {
-                            "type": "df",
-                            "data": cache_data.to_json()
-                        }
-                        redis_client.psetex(cache_key, int(ttl*1000), json.dumps(payload).encode('utf-8'))
-
-                else:
-                    if cache_data:
-                        if isinstance(cache_data, (dict, list)):
-                            payload = {
-                                "type": "json",
-                                "data": json.dumps(cache_data).encode('utf-8')
-                            }
-                            redis_client.psetex(cache_key, int(ttl*1000), json.dumps(payload).encode('utf-8'))
-
-                        elif isinstance(cache_data, str):
-                            payload = {
-                                "type": "json",
-                                "data": cache_data.encode('utf-8')
-                            }
-                            redis_client.psetex(cache_key, int(ttl*1000), json.dumps(payload).encode('utf-8'))
-
-                        elif isinstance(cache_data, bytes):
-                            payload = {
-                                "type": "json",
-                                "data": cache_data
-                            }
-                            redis_client.psetex(cache_key, int(ttl*1000), json.dumps(payload).encode('utf-8'))
-
-                        else:
-                            payload = {
-                                "type": "json",
-                                "data": cache_data
-                            }
-                            redis_client.psetex(cache_key, int(ttl*1000), json.dumps(payload).encode('utf-8'))
         
         return wrapper
     return decorator

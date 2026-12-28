@@ -6,6 +6,9 @@ import datetime
 
 class ExChangeCalculator():
     
+    # 거래소가 1회에 돌려주는 최대 봉 개수 (None 이면 제한 없음)
+    max_count = None
+
     def __init__(self, df=None):
         self.log = system_module_log
         self.df = df
@@ -30,7 +33,12 @@ class ExChangeCalculator():
         # override on each exchange
         return 
     
+    def get_ohlcv_df(self, interval, date, count):
+        # set_ohlcvs 가 사용하는 DataFrame 조회. get_ohlcv 가 원본을 반환하는 거래소는 override 한다
+        return self.get_ohlcv(interval=interval, date=date, count=count)
+
     def set_ohlcvs(self, interval, days, count, from_, to_):
+        # 데이터 흐름 : to_ 부터 과거로 count 개씩 조회 -> from_ 에 닿으면 종료 -> 합쳐서 self.df 저장
 
         if isinstance(to_, str):
             to_ = datetime.datetime.strptime(to_, "%Y-%m-%d %H:%M:%S")
@@ -52,11 +60,15 @@ class ExChangeCalculator():
             "month": 1/(24*30),
         }
         per_hour = interval_map[interval]
+
+        # 상한보다 크게 요청하면 호출 횟수(max_call)가 모자라게 계산된다
+        if self.max_count and count > self.max_count:
+            count = self.max_count
         max_call = int((days * 24 * per_hour) / count) + 2
 
         dfs = []
         for _ in range(max_call):
-            df = self.get_ohlcv(
+            df = self.get_ohlcv_df(
                 interval=interval,
                 date=to_.strftime("%Y-%m-%d %H:%M:%S"),
                 count=count
@@ -93,15 +105,24 @@ class ExChangeCalculator():
             elif interval == "week":
                 to_ = oldest_dt - datetime.timedelta(days=7)
             elif interval == "month":
-                to_ = oldest_dt - datetime.timedelta(days=31)
+                # 31일을 빼면 2월처럼 짧은 달을 건너뛰므로 하루만 뺀다
+                to_ = oldest_dt - datetime.timedelta(days=1)
 
         # --- df 콘켓
+        if not dfs:
+            self.df = pd.DataFrame()
+            return self.df
+
         df_combined = (
             pd.concat(dfs)
             .drop_duplicates(subset="datetime")
             .sort_values("datetime")
-            .reset_index(drop=True)
         )
+
+        # binance/kis 포맷은 open_time 인덱스를 유지한다
+        if df_combined.index.name != "open_time":
+            df_combined = df_combined.reset_index(drop=True)
+
         self.df = df_combined
         return self.df
     
@@ -117,6 +138,7 @@ class ExChangeCalculator():
             and m not in ["set_ohlcv"]
             and m not in ["set_ohlcvs"]
             and m not in ["set_all_features"]
+            and m not in ["set_paper_trading"]
         ]
         for method in methods:
             try:
@@ -251,8 +273,9 @@ class ExChangeCalculator():
         return self.df
     
     def set_obv(self):
-        self.df["obv"] = (self.df["close"].diff() > 0).astype(int) * self.df["volume"]
-        self.df["obv"] = self.df["obv"].cumsum()
+        # close 방향(+1 / 0 / -1) x volume -> 누적 : 하락 봉의 거래량은 뺀다
+        direction = np.sign(self.df["close"].astype(float).diff()).fillna(0)
+        self.df["obv"] = (direction * self.df["volume"].astype(float)).cumsum()
         return self.df
     
     def set_vwap(self):
@@ -528,7 +551,7 @@ class ExChangeCalculator():
         if "momentum" not in self.df.columns:
             self.set_momentum()
 
-        self.df['bullish_engulfing_flag'] = ((self.df['cdlengulfing'].astype(float)==1) & (self.df['momentum'].astype(float)>0)).astype(int)
+        self.df['bullish_engulfing_flag'] = ((self.df['cdlengulfing'].astype(float)==100) & (self.df['momentum'].astype(float)>0)).astype(int)
         return self.df
 
     def set_bearish_engulfing_flag(self):
@@ -538,7 +561,7 @@ class ExChangeCalculator():
         if "momentum" not in self.df.columns:
             self.set_momentum()
             
-        self.df['bearish_engulfing_flag'] = ((self.df['cdlengulfing'].astype(float)==-1) & (self.df['momentum'].astype(float)<0)).astype(int)
+        self.df['bearish_engulfing_flag'] = ((self.df['cdlengulfing'].astype(float)==-100) & (self.df['momentum'].astype(float)<0)).astype(int)
         return self.df
     
     def set_price_zscore_20(self):
@@ -578,27 +601,30 @@ class ExChangeCalculator():
         return self.df
 
     def set_obv_ma_ratio_20(self):
+        if "obv" not in self.df.columns:
+            self.set_obv()
+
+        # obv 는 음수나 0 이 될 수 있어 평균으로 나누지 않는다.
+        # (obv - 20봉 평균) / 20봉 거래량 합 -> 1 이 평균 수준, 1 보다 크면 평균 위
         obv = self.df['obv'].astype(float)
-        self.df['obv_ma_ratio_20'] = obv / (obv.rolling(20).mean() + 1e-6)
+        volume_sum = self.df['volume'].astype(float).rolling(20).sum()
+        self.df['obv_ma_ratio_20'] = 1 + (obv - obv.rolling(20).mean()) / (volume_sum + 1e-6)
         return self.df
 
     def set_return_1d(self):
-        self.df['return_1d'] = self.df['close'].astype(float).pct_change(288)
-        
         # 5분봉 기준 288개 = 1일
-        self.df['return_1d'] = self.df['close'].astype(float).pct_change(288)
+        return_1d = self.df['close'].astype(float).pct_change(288)
 
-        # 1. NaN 제거/보정
-        self.df['return_1d'] = self.df['return_1d'].astype(float).replace([np.inf, -np.inf], np.nan)
-        self.df['return_1d'] = self.df['return_1d'].astype(float).fillna(0)
+        # 1. 무한대 제거
+        return_1d = return_1d.replace([np.inf, -np.inf], np.nan)
 
         # 2. 극단값 클리핑 (예: -20% ~ +20% 범위)
-        self.df['return_1d'] = self.df['return_1d'].astype(float).clip(lower=-0.2, upper=0.2)
+        return_1d = return_1d.clip(lower=-0.2, upper=0.2)
 
-        # 3. 표준화 (z-score)
-        mean = self.df['return_1d'].astype(float).mean()
-        std = self.df['return_1d'].astype(float).std() + 1e-6
-        self.df['return_1d'] = (self.df['return_1d'].astype(float) - float(mean)) / float(std)
+        # 3. 표준화 (z-score) : 각 봉은 그 시점까지의 값으로만 평균/표준편차를 구한다
+        mean = return_1d.expanding().mean()
+        std = return_1d.expanding().std() + 1e-6
+        self.df['return_1d'] = ((return_1d - mean) / std).fillna(0)
         return self.df
 
     def set_return_1h(self):
@@ -637,8 +663,9 @@ class ExChangeCalculator():
         (최근 52봉 최고가 + 최근 52봉 최저가) / 2
         → 26봉 미래로 shift
 
-        chikou_span (후행스팬)
-        현재 close → 26봉 과거로 shift
+        chikou_diff (후행스팬 비교값)
+        현재 close - 26봉 전 close
+        → 후행스팬을 과거로 shift 하면 미래 값이 되므로, 현재 시점의 비교 결과만 남긴다
         """
 
         high = self.df["high"]
@@ -667,8 +694,8 @@ class ExChangeCalculator():
             (period52_high + period52_low) / 2
         ).shift(26)
 
-        # 후행스팬 (Chikou Span)
-        self.df["chikou_span"] = close.shift(-26)
+        # 후행스팬 (Chikou Span) : 양수면 후행스팬이 26봉 전 가격 위에 있다
+        self.df["chikou_diff"] = close - close.shift(26)
 
         return self.df
     
@@ -1725,10 +1752,9 @@ class ExChangeCalculator():
         return self.df
     
     def set_signed_volume(self):
-        if "future_direction_num" not in self.df.columns:
-            self.set_future_direction_num()
-
-        self.df["signed_volume"] = self.df["volume"] * self.df["future_direction_num"]
+        # 직전 봉 대비 close 방향(+1 / 0 / -1) x volume
+        direction = np.sign(self.df["close"].astype(float).diff()).fillna(0)
+        self.df["signed_volume"] = self.df["volume"].astype(float) * direction
         return self.df
     
     def set_pos_volume(self):

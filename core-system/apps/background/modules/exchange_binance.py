@@ -4,12 +4,15 @@ from background.decorations.try_again import try_again
 from background.decorations.cache_data import cache_data
 
 from background.modules.exchange__calculator import ExChangeCalculator
+from background.modules.exchange__derived import ExChangeDerived
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import pandas as pd
 
-class ExChangeBinance(ExChangeCalculator):
+class ExChangeBinance(ExChangeDerived, ExChangeCalculator):
     
+    max_count = 1000
+
     def __init__(self):
         self.log = system_module_log
         config = Config()
@@ -58,6 +61,8 @@ class ExChangeBinance(ExChangeCalculator):
             "minute15": "15m",
             "minute30": "30m",
             "hour": "1h",
+            "minute60": "1h",
+            "minute240": "4h",
             "day": "1d",
             "week": "1w",
             "month": "1M"
@@ -69,6 +74,10 @@ class ExChangeBinance(ExChangeCalculator):
             if isinstance(date, str):
                 date = datetime.fromisoformat(date)
 
+            # 결과의 datetime 이 UTC 이므로 시간대 없는 날짜도 UTC 로 해석한다
+            if date.tzinfo is None:
+                date = date.replace(tzinfo=timezone.utc)
+
         # 데이터 조회
         klines = self.binance.get_klines(
             symbol=self.ticker,
@@ -77,6 +86,9 @@ class ExChangeBinance(ExChangeCalculator):
             limit=count,
         )
         return klines
+
+    def get_ohlcv_df(self, interval, date, count):
+        return self.form_ohlcv(self.get_ohlcv(interval, date, count))
         
     @try_again(num=4)
     def set_ohlcv(self, interval="1d", date=None, count=100):

@@ -89,6 +89,12 @@ class Config:
         kis_secret_key = os.getenv("KIS_SECRET_KEY")
         return kis_app_key, kis_secret_key
 
+    def set_kis_account(self):
+
+        # 잔고 조회/주문에 사용하는 계좌번호 "12345678-01" (현재가 조회에는 필요 없음)
+        kis_account_no = os.getenv("KIS_ACCOUNT_NO")
+        return kis_account_no
+
     def set_exchange_rate(self):
         
         exchage_rate_key = os.getenv("EXCHAGE_RATE_KEY")
